@@ -26,17 +26,19 @@
 
 #include "libheif/heif.h"
 
-static void generate_plane(int width, int height, uint8_t* output, int stride)
+// Fill the plane with bytes taken from the fuzzer input. Encoding a constant
+// (all-zero) image only exercises the encoders' trivial all-skip code paths;
+// feeding fuzzer-controlled content lets libFuzzer drive the content-adaptive
+// parts of the encoders (mode decision, transform, quantization, rate control).
+static void generate_plane(int width, int height, uint8_t* output, int stride,
+                           const uint8_t* src, size_t src_size, size_t* src_pos)
 {
-  // TODO(fancycode): Fill with random data.
-  if (width == stride) {
-    memset(output, 0, width * height);
-  }
-  else {
-    for (int y = 0; y < height; y++) {
-      memset(output, 0, width);
-      output += stride;
+  for (int y = 0; y < height; y++) {
+    for (int x = 0; x < width; x++) {
+      output[x] = src_size ? src[(*src_pos)++ % src_size]
+                           : static_cast<uint8_t>(x + y);
     }
+    output += stride;
   }
 }
 
@@ -72,16 +74,20 @@ static size_t create_image(const uint8_t* data, size_t size, struct heif_image**
   int stride;
   uint8_t* plane;
 
+  // The bytes after the 2 width/height bytes are tiled across all planes as
+  // image content; src_pos advances continuously so the planes differ.
+  size_t src_pos = 0;
+
   plane = heif_image_get_plane(*image, heif_channel_Y, &stride);
-  generate_plane(width, height, plane, stride);
+  generate_plane(width, height, plane, stride, data, size, &src_pos);
 
   plane = heif_image_get_plane(*image, heif_channel_Cb, &stride);
-  generate_plane(chroma_width, chroma_height, plane, stride);
+  generate_plane(chroma_width, chroma_height, plane, stride, data, size, &src_pos);
 
   plane = heif_image_get_plane(*image, heif_channel_Cr, &stride);
-  generate_plane(chroma_width, chroma_height, plane, stride);
+  generate_plane(chroma_width, chroma_height, plane, stride, data, size, &src_pos);
 
-  return 2;
+  return 2 + size;
 }
 
 class MemoryWriter
